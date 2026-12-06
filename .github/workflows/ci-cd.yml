@@ -68,6 +68,7 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: 22
+          command_timeout: 30m   # first image builds (torch) take >10m
           envs: DOTENV_CONTENT
           script: |
             set -e
