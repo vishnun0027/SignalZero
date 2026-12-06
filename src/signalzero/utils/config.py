@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     # App Settings
     ENV: str = "development"
     HOST: str = "127.0.0.1"
-    PORT: int = 8007
+    PORT: int = 8088
 
     # Database Settings - PostgreSQL/Supabase
     # In development, fallback to sqlite:///signalzero.db for simplicity if Postgres URL is not provided

@@ -1,0 +1,9 @@
+# SignalZero scheduled jobs (run by supercronic in the `scheduler` container).
+# Times are UTC — same schedule as the former systemd timers.
+# supercronic never overlaps a job with a still-running copy of itself.
+
+# Daily pipeline (ingest, detect, agent analysis) — 08:00
+0 8 * * * python scripts/main.py
+
+# Weekly digest — Friday 17:00
+0 17 * * 5 python scripts/weekly_digest.py

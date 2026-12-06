@@ -30,23 +30,21 @@ SignalZero is not a productivity tool or a chat interface. It is a scientific in
 
 ## 🚀 Production Deployment
 
-This project is deployed automatically to the production VM using GitHub Actions when changes are pushed to `main`.
+In production SignalZero runs as a Docker Compose stack ([compose.yaml](compose.yaml)) on an OCI ARM64 VM (`~/apps/signalzero`):
+- **`api`**: FastAPI, published on `127.0.0.1:8088` only.
+- **`scheduler`**: [supercronic](https://github.com/aptible/supercronic) running the jobs in [config/cron/crontab](config/cron/crontab) (UTC): the daily pipeline at 08:00 and the weekly digest on Friday at 17:00.
+
+Postgres (Supabase), Neo4j (AuraDB) and Redis (Upstash) are external and configured in `.env` on the server (never committed; see `.env.example`). The sentence-transformers model is cached on the `hf-cache` volume.
 
 ### Automated CI/CD
-The deployment workflow is configured in [.github/workflows/ci-cd.yml](file://.github/workflows/ci-cd.yml) (renamed from `ci.yml` to standardise project structures) and runs on pushes to `main`. It connects to the VM via SSH, checks out the code, and triggers the deployment script.
+[.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml) runs lint and tests on every push and PR. On pushes to `main` it connects to the VM over SSH as `SSH_USER`, updates `~/apps/signalzero` and runs the deploy script. If the `DOTENV_FILE` secret is set, its contents replace the server's `.env`.
 
-### Unified Deployment Script
-All deployment steps are encapsulated in [scripts/deploy.sh](file://scripts/deploy.sh):
-- **Secrets Management**: If the script is run in CI, it writes the `.env` configuration file dynamically from the `DOTENV_CONTENT` environment variable.
-- **Dependencies**: Runs `uv sync --frozen` to prepare the isolated virtual environment.
-- **Systemd User Configuration**: Templates the systemd service and timer files dynamically (resolving absolute directories and removing explicit User/Group controls for systemd --user manager mode) and copies them to `~/.config/systemd/user/`.
-- **Linger Activation**: Keeps user services alive after the SSH session disconnects.
-- **Service Management**: Restarts `signalzero_api.service`, `signalzero.timer`, and `signalzero_digest.timer`.
-- **Health Check**: Runs a health loop against `http://localhost:8007/api/health` to verify success.
+### Deployment script
+[scripts/deploy.sh](scripts/deploy.sh) builds the image, recreates the stack and health-checks `http://127.0.0.1:8088/api/health`. Schema migrations run automatically when the API starts.
 
-To trigger a manual deploy on the VM, execute:
 ```bash
-chmod +x scripts/deploy.sh
 ./scripts/deploy.sh
+docker compose ps
+docker compose logs -f api scheduler
+docker compose exec scheduler python scripts/main.py   # run the pipeline now
 ```
-

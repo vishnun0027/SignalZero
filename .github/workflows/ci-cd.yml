@@ -52,15 +52,16 @@ jobs:
         run: uv run pytest tests/unit/ -v --tb=short
 
   cd:
-    name: Continuous Deployment (Ubuntu Cloud Instance)
+    name: Continuous Deployment (Deploy on VM)
     runs-on: ubuntu-latest
     needs: ci
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
     steps:
-      - name: Deploy to Ubuntu VM via SSH
+      - name: Deploy on VM via SSH
         uses: appleboy/ssh-action@v1.0.3
         env:
+          # Optional: full .env contents. When empty, the VM's existing .env is kept.
           DOTENV_CONTENT: ${{ secrets.DOTENV_FILE }}
         with:
           host: ${{ secrets.SSH_HOST }}
@@ -70,29 +71,18 @@ jobs:
           envs: DOTENV_CONTENT
           script: |
             set -e
-            
-            # Find the correct directory or clone it
-            APP_DIR=""
-            if [ -d "$HOME/worklab/SignalZero" ]; then
-              APP_DIR="$HOME/worklab/SignalZero"
-            elif [ -d "$HOME/SignalZero" ]; then
-              APP_DIR="$HOME/SignalZero"
-            else
-              # Search for SignalZero in $HOME
-              FOUND_DIR=$(find $HOME -maxdepth 3 -type d -name "SignalZero" | head -n 1)
-              if [ -n "$FOUND_DIR" ]; then
-                APP_DIR="$FOUND_DIR"
-              else
-                echo "--- SignalZero directory not found, cloning to $HOME/worklab/SignalZero ---"
-                mkdir -p "$HOME/worklab"
-                git clone https://github.com/vishnun0027/SignalZero.git "$HOME/worklab/SignalZero"
-                APP_DIR="$HOME/worklab/SignalZero"
-              fi
-            fi
-
-            echo "✅ Deploying to APP_DIR: $APP_DIR"
+            # Standard layout: $HOME/apps/<project> on the VM, as the SSH_USER account.
+            APP_DIR="$HOME/apps/signalzero"
+            mkdir -p "$APP_DIR"
             cd "$APP_DIR"
-            git reset --hard HEAD
-            git pull origin main
+            if [ ! -d .git ]; then
+              git init
+              git remote add origin https://github.com/vishnun0027/SignalZero.git
+              git fetch origin main
+              git checkout -f main
+            else
+              git reset --hard HEAD
+              git pull origin main
+            fi
             chmod +x scripts/deploy.sh
             ./scripts/deploy.sh

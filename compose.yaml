@@ -1,0 +1,45 @@
+# SignalZero — production stack
+#
+#   api        FastAPI, published on 127.0.0.1:8088 only
+#   scheduler  supercronic running the pipeline jobs (config/cron/crontab); no ports
+#
+# Redis stays external (Upstash, REDIS_URL in .env): it holds the vocab-drift
+# frequency history, which has no TTL and must survive redeploys/server moves.
+#
+#   ./scripts/deploy.sh            build, start, health-check
+#   docker compose logs -f api
+
+name: signalzero
+
+x-app: &app
+  build: .
+  image: signalzero:latest
+  restart: unless-stopped
+  init: true
+  env_file:
+    - path: .env
+      required: true
+  volumes:
+    - hf-cache:/home/app/.cache/huggingface
+
+services:
+  api:
+    <<: *app
+    container_name: signalzero-api
+    ports:
+      - "127.0.0.1:8088:8088"
+
+  scheduler:
+    <<: *app
+    container_name: signalzero-scheduler
+    command: ["supercronic", "-passthrough-logs", "-prometheus-listen-address", "127.0.0.1:9746", "/app/config/cron/crontab"]
+    stop_grace_period: 120s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9746/health', timeout=4)"]
+      interval: 60s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+volumes:
+  hf-cache:
