@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     SLACK_WEBHOOK_URL: str = ""
     DISCORD_WEBHOOK_URL: str = ""
 
+    # Security: key that API clients send as X-API-Key. Empty = API locked (except health)
+    SIGNALZERO_API_KEY: str = ""
+
     # Security: JWT Secret
     JWT_SECRET_KEY: str = ""
 

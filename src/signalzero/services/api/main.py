@@ -1,9 +1,11 @@
 import json
 import logging
+import secrets
 
 import uvicorn
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import APIKeyHeader
 from sqlalchemy.orm import Session
 
 from signalzero.core.agent.graph import analyze_signal_with_agent
@@ -68,11 +70,22 @@ async def add_security_headers(request, call_next):
     response.headers["X-XSS-Protection"] = "1; mode=block"
     return response
 
+def require_api_key(api_key: str | None = Depends(APIKeyHeader(name="X-API-Key", auto_error=False))) -> None:  # noqa: B008
+    """Guards every endpoint except /api/health. Without a configured key the API stays locked."""
+    expected = settings.SIGNALZERO_API_KEY
+    if not expected:
+        raise HTTPException(status_code=503, detail="API is locked: SIGNALZERO_API_KEY is not configured.")
+    if not api_key or not secrets.compare_digest(api_key.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Missing or invalid API key.")
+
+# Add new endpoints to this router, not to the app, so that they are protected
+router = APIRouter(dependencies=[Depends(require_api_key)])
+
 @app.get("/api/health")
 def health_check():
     return {"status": "healthy", "env": settings.ENV}
 
-@app.get("/api/signals")
+@router.get("/api/signals")
 def get_signals(
     status: str = Query(None, description="Filter signals by status (emerging, growing, false_positive)"),
     type: str = Query(None, description="Filter signals by type (cross_field, vocab_drift, convergent)"),
@@ -108,7 +121,7 @@ def get_signals(
         })
     return result
 
-@app.get("/api/signals/{signal_id}")
+@router.get("/api/signals/{signal_id}")
 def get_signal_detail(signal_id: int, db: Session = Depends(get_db)):  # noqa: B008
     """Retrieves a single signal in detail."""
     signal = db.query(Signal).filter(Signal.id == signal_id).first()
@@ -131,7 +144,7 @@ def get_signal_detail(signal_id: int, db: Session = Depends(get_db)):  # noqa: B
         "updated_at": signal.updated_at
     }
 
-@app.get("/api/graph/{arxiv_id}")
+@router.get("/api/graph/{arxiv_id}")
 def get_citation_graph(arxiv_id: str):
     """Retrieves citation graph context for visual lineage visualization."""
     driver = get_neo4j()
@@ -203,7 +216,7 @@ def get_citation_graph(arxiv_id: str):
 
     return {"nodes": nodes, "links": links}
 
-@app.get("/api/stats")
+@router.get("/api/stats")
 def get_stats(db: Session = Depends(get_db)):  # noqa: B008
     """Computes high-level database metrics for dashboard statistics cards."""
     total_papers = db.query(Paper).count()
@@ -251,19 +264,19 @@ def run_detection_pipeline_sync(db: Session):
     for s in unanalyzed:
         analyze_signal_with_agent(db, int(s.id))
 
-@app.post("/api/detect")
+@router.post("/api/detect")
 def trigger_detection(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):  # noqa: B008
     """Triggers signal detectors and LangGraph research agent workflows in background."""
     background_tasks.add_task(run_detection_pipeline_sync, db)
     return {"message": "Detection and LangGraph agent workflow triggered in background."}
 
-@app.post("/api/ingest")
-def trigger_ingestion(limit: int = 10, db: Session = Depends(get_db)):  # noqa: B008
+@router.post("/api/ingest")
+def trigger_ingestion(limit: int = Query(10, ge=1, le=100), db: Session = Depends(get_db)):  # noqa: B008
     """Manually triggers arXiv/Semantic Scholar paper ingestion."""
     count = ingest_daily_papers(db, limit=limit)
     return {"message": f"Successfully ingested {count} papers."}
 
-@app.post("/api/digest")
+@router.post("/api/digest")
 def trigger_digest(db: Session = Depends(get_db)):  # noqa: B008
     """Manually triggers weekly digest compilation and notification dispatch."""
     from signalzero.services.notifications import compile_and_send_weekly_digest
@@ -272,6 +285,8 @@ def trigger_digest(db: Session = Depends(get_db)):  # noqa: B008
         return {"message": "Weekly digest compiled and sent successfully."}
     else:
         return {"message": "Weekly digest process completed, but no notification was dispatched (no active signals found)."}
+
+app.include_router(router)
 
 if __name__ == "__main__":
     # Standard compliance: bind FastAPI strictly to 127.0.0.1 for development/testing

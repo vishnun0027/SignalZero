@@ -31,7 +31,7 @@ SignalZero is not a productivity tool or a chat interface. It is a scientific in
 ## 🚀 Production Deployment
 
 In production SignalZero runs as a Docker Compose stack ([compose.yaml](compose.yaml)) on an OCI ARM64 VM (`~/apps/signalzero`):
-- **`api`**: FastAPI, published on `127.0.0.1:8088` only.
+- **`api`**: FastAPI, published on `127.0.0.1:8088` only. Every endpoint except `/api/health` needs an `X-API-Key` header matching `SIGNALZERO_API_KEY`; without that setting the API is locked.
 - **`scheduler`**: [supercronic](https://github.com/aptible/supercronic) running the jobs in [config/cron/crontab](config/cron/crontab) (UTC): the daily pipeline at 08:00 and the weekly digest on Friday at 17:00.
 
 Postgres (Supabase), Neo4j (AuraDB) and Redis (Upstash) are external and configured in `.env` on the server (never committed; see `.env.example`). The sentence-transformers model is cached on the `hf-cache` volume.
