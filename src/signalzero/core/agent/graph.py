@@ -71,13 +71,23 @@ def retrieve_context_node(state: AgentSignalState) -> dict[str, Any]:
                 if paper:
                     context_parts.append(f"- {paper.title} (by {paper.authors})")
                     context_parts.append(f"  Abstract: {paper.summary}\n")
+
+        elif signal_type == "hn_community":
+            paper = db.query(Paper).filter(Paper.arxiv_id == trigger_details.get("arxiv_id")).first()
+            if paper:
+                context_parts.append(f"Paper discussed on HackerNews: {paper.title} (arxiv:{paper.arxiv_id})")
+                context_parts.append(f"Abstract: {paper.summary}")
+                context_parts.append(f"HackerNews post: {trigger_details.get('hn_title')}")
+                context_parts.append(f"Points: {trigger_details.get('points', 0)}, comments: {trigger_details.get('comments', 0)}")
     except Exception as e:
         logger.error(f"Error retrieving context in LangGraph node: {e}")
     finally:
         db.close()
 
-    retrieved_context = "\n".join(context_parts) if context_parts else "No context retrieved."
-    return {"retrieved_context": retrieved_context}
+    # Without source material the LLM would invent the brief
+    if not context_parts:
+        raise ValueError(f"No context found for signal {state['signal_id']} ({signal_type})")
+    return {"retrieved_context": "\n".join(context_parts)}
 
 # --- Node 2: Analyze Impact ---
 def analyze_impact_node(state: AgentSignalState) -> dict[str, Any]:
@@ -88,9 +98,9 @@ def analyze_impact_node(state: AgentSignalState) -> dict[str, Any]:
 
     system_prompt = """You are SignalZero Research Agent, a scientometrics and emerging technology forecasting AI.
 Your job is to analyze weak signal indicators in scientific literature and generate a concise, professional, and actionable 'Why This Matters' brief.
-Analyze the provided papers/terms. Determine:
+Analyze the provided papers/terms. Use only facts from the retrieved context and do not invent results, adopters or numbers. Determine:
 1. Core Novelty: what new technical idea is introduced.
-2. Cross-domain value / Why it matters: why NLP, CV, biology or systems researchers are adopting it.
+2. Cross-domain value / Why it matters: which other fields could benefit from it and why.
 3. Potential applications.
 4. Watch list: what to look for in the next 90 days.
 Write in a clean, executive style. Keep it under 250 words."""

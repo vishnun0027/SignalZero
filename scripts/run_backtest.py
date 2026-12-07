@@ -36,6 +36,7 @@ def mock_requests_get(url, *args, **kwargs):
             hits = [{
                 "objectID": "14561234",
                 "title": "Attention Is All You Need",
+                "url": "https://arxiv.org/abs/1706.03762",
                 "points": 180,
                 "num_comments": 45,
                 "created_at": "2017-06-15T15:23:44.000Z"
@@ -44,6 +45,7 @@ def mock_requests_get(url, *args, **kwargs):
             hits = [{
                 "objectID": "27561234",
                 "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+                "url": "https://arxiv.org/abs/2106.09685",
                 "points": 120,
                 "num_comments": 25,
                 "created_at": "2021-06-18T10:00:00.000Z"

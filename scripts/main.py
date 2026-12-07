@@ -1,4 +1,5 @@
 import logging
+import sys
 
 from signalzero.core.agent.graph import analyze_signal_with_agent
 from signalzero.core.detectors.convergent import run_convergent_discovery_detector
@@ -13,7 +14,9 @@ from signalzero.utils.config import settings
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("SignalZero.Main")
 
-def run_pipeline():
+def run_pipeline() -> int:
+    """Runs the daily pipeline. Returns the number of signals whose analysis failed."""
+    failed = 0
     logger.info("Initializing Database Connections...")
     init_postgres()
     db_generator = get_db()
@@ -52,12 +55,17 @@ def run_pipeline():
                 try:
                     analyze_signal_with_agent(db, signal.id)
                 except Exception as e:
+                    failed += 1
                     logger.error(f"Failed to analyze signal {signal.id}: {e}")
 
-        logger.info("--- Pipeline Completed Successfully ---")
+        if failed:
+            logger.error(f"--- Pipeline finished, but {failed} signal analyses failed (retried next run) ---")
+        else:
+            logger.info("--- Pipeline Completed Successfully ---")
+        return failed
 
     finally:
         db.close()
 
 if __name__ == "__main__":
-    run_pipeline()
+    sys.exit(1 if run_pipeline() else 0)

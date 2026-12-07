@@ -2,6 +2,7 @@ import contextlib
 import datetime
 import json
 import logging
+import re
 import time
 
 import requests
@@ -12,6 +13,11 @@ from signalzero.models.models import Paper, Signal
 from signalzero.services.database import get_db, get_redis
 
 logger = logging.getLogger("SignalZero.Detector.HackerNews")
+
+def links_to_paper(url: str | None, arxiv_id: str) -> bool:
+    """True if the URL contains exactly this arXiv ID, ignoring the version suffix."""
+    base_id = re.sub(r"v\d+$", "", arxiv_id)
+    return re.search(rf"(?<![\d.]){re.escape(base_id)}(?!\d)", url or "") is not None
 
 def run_hn_detector(db: Session = Depends(get_db), lookback_days: int = 14) -> list[dict]:  # noqa: B008
     """Scans HackerNews Algolia search API for mentions of recently ingested arXiv papers.
@@ -36,7 +42,7 @@ def run_hn_detector(db: Session = Depends(get_db), lookback_days: int = 14) -> l
         arxiv_id = paper.arxiv_id
 
         # Check cache first to avoid slamming the Algolia API
-        cache_key = f"hn_search_cache:{arxiv_id}"
+        cache_key = f"hn_search_cache:v2:{arxiv_id}"
         cached = None
         try:
             cached = redis_client.get(cache_key)
@@ -54,7 +60,13 @@ def run_hn_detector(db: Session = Depends(get_db), lookback_days: int = 14) -> l
         else:
             # Not cached, query Algolia HN API
             url = "https://hn.algolia.com/api/v1/search"
-            params = {"query": arxiv_id, "tags": "story"}
+            # Algolia matches loosely by default, which linked papers to unrelated posts
+            params = {
+                "query": re.sub(r"v\d+$", "", arxiv_id),
+                "tags": "story",
+                "restrictSearchableAttributes": "url",
+                "typoTolerance": "false",
+            }
 
             try:
                 # Politeness sleep to avoid spamming Algolia API
@@ -62,7 +74,7 @@ def run_hn_detector(db: Session = Depends(get_db), lookback_days: int = 14) -> l
                 res = requests.get(url, params=params, timeout=10)
                 if res.status_code == 200:
                     data = res.json()
-                    hits = data.get("hits", [])
+                    hits = [h for h in data.get("hits", []) if links_to_paper(h.get("url"), arxiv_id)]
                     if hits:
                         # Pick story with highest points
                         top_hit = max(hits, key=lambda h: h.get("points", 0) or 0)

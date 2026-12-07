@@ -30,9 +30,13 @@ class Settings(BaseSettings):
     # In development, default to local Redis. If not available, we can mock in memory.
     REDIS_URL: str = "redis://localhost:6379"
 
-    # LLM Settings (Groq / OpenAI)
+    # LLM Settings: tried in this order, providers without a key are skipped
     GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
+    NVIDIA_API_KEY: str = ""
+    NVIDIA_MODEL: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     OPENAI_API_KEY: str = ""
+    OPENAI_MODEL: str = "gpt-4o-mini"
 
     # Webhook Settings
     SLACK_WEBHOOK_URL: str = ""
