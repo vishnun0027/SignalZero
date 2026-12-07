@@ -78,11 +78,17 @@ def init_postgres():
             apply_migrations(engine)
 
     except Exception as e:
-        logger.error(f"Failed to connect to PostgreSQL at {db_url}: {e}")
+        logger.error(f"Failed to connect to PostgreSQL: {e}")  # never log db_url, it contains the password
         logger.info("Falling back to local SQLite database.")
         fallback_url = "sqlite:///signalzero_fallback.db"
         engine = create_engine(fallback_url, connect_args={"check_same_thread": False})
         SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+def require_configured_database() -> None:
+    """Scheduled jobs call this: init_postgres silently falls back to an empty SQLite file."""
+    if engine is None or (engine.dialect.name == "sqlite" and not settings.DATABASE_URL.startswith("sqlite")):
+        raise RuntimeError("The configured database is not reachable")
 
 
 def get_db():

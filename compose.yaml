@@ -19,6 +19,8 @@ x-app: &app
   env_file:
     - path: .env
       required: true
+    - path: ../healthchecks.env   # HC_PING_KEY for failure alerts, shared by all apps
+      required: false
   volumes:
     - hf-cache:/home/app/.cache/huggingface
 

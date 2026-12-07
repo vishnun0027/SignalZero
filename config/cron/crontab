@@ -3,7 +3,7 @@
 # supercronic never overlaps a job with a still-running copy of itself.
 
 # Daily pipeline (ingest, detect, agent analysis) — 08:00
-0 8 * * * python scripts/main.py
+0 8 * * * python scripts/cron_ping.py signalzero-daily python scripts/main.py
 
 # Weekly digest — Friday 17:00
-0 17 * * 5 python scripts/weekly_digest.py
+0 17 * * 5 python scripts/cron_ping.py signalzero-weekly-digest python scripts/weekly_digest.py

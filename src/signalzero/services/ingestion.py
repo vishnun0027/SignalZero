@@ -275,6 +275,8 @@ def ingest_daily_papers(db: Session, limit: int = 20):
     """Runs the daily pipeline: fetch, enrich, embed, store."""
     logger.info("Starting Daily Ingestion Pipeline...")
     raw_papers = fetch_arxiv_papers(limit=limit)
+    if not raw_papers:
+        raise RuntimeError("arXiv returned no papers")
 
     ingested_count = 0
     for p_data in raw_papers:

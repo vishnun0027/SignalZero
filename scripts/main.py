@@ -7,7 +7,13 @@ from signalzero.core.detectors.cross_field import run_cross_field_detector
 from signalzero.core.detectors.hackernews import run_hn_detector
 from signalzero.core.detectors.vocab_drift import run_vocab_emergence_detector
 from signalzero.models.models import Signal
-from signalzero.services.database import get_db, init_postgres
+from signalzero.services.database import (
+    InMemoryNeo4j,
+    get_db,
+    get_neo4j,
+    init_postgres,
+    require_configured_database,
+)
 from signalzero.services.ingestion import ingest_daily_papers
 from signalzero.utils.config import settings
 
@@ -15,23 +21,34 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 logger = logging.getLogger("SignalZero.Main")
 
 def run_pipeline() -> int:
-    """Runs the daily pipeline. Returns the number of signals whose analysis failed."""
+    """Runs the daily pipeline. Returns the number of steps that failed."""
     failed = 0
     logger.info("Initializing Database Connections...")
     init_postgres()
+    require_configured_database()
     db_generator = get_db()
     db = next(db_generator)
 
     try:
         logger.info("--- Step 1: Ingesting Daily Papers ---")
-        ingest_daily_papers(db, limit=10) # Set to 10 for a fast first run
+        try:
+            ingest_daily_papers(db, limit=10) # Set to 10 for a fast first run
+        except Exception as e:
+            failed += 1
+            db.rollback()
+            logger.error(f"Ingestion failed, continuing with stored papers: {e}")
 
         logger.info("--- Step 2: Running Signal Detectors ---")
         logger.info("Running Vocab Drift Detector...")
         run_vocab_emergence_detector(db)
 
         logger.info("Running Cross Field Detector...")
-        run_cross_field_detector(db)
+        if isinstance(get_neo4j(), InMemoryNeo4j):
+            # The in-memory stand-in returns demo papers, which must not become signals
+            failed += 1
+            logger.error("Neo4j is not reachable. Skipping the cross-field detector.")
+        else:
+            run_cross_field_detector(db)
 
         logger.info("Running Convergent Discovery Detector...")
         run_convergent_discovery_detector(db)
@@ -59,7 +76,7 @@ def run_pipeline() -> int:
                     logger.error(f"Failed to analyze signal {signal.id}: {e}")
 
         if failed:
-            logger.error(f"--- Pipeline finished, but {failed} signal analyses failed (retried next run) ---")
+            logger.error(f"--- Pipeline finished, but {failed} steps failed (see errors above) ---")
         else:
             logger.info("--- Pipeline Completed Successfully ---")
         return failed

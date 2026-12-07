@@ -373,4 +373,6 @@ def compile_and_send_weekly_digest(db) -> bool:
     if settings.SLACK_WEBHOOK_URL:
         slack_success = send_weekly_digest_slack(signals)
 
+    if (settings.DISCORD_WEBHOOK_URL or settings.SLACK_WEBHOOK_URL) and not (discord_success or slack_success):
+        raise RuntimeError("No channel accepted the weekly digest")
     return discord_success or slack_success
