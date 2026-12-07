@@ -22,6 +22,7 @@ dependencies = [
     "requests>=2.31.0",
     "river>=0.21.0",
     "sentence-transformers>=5.5.1",
+    "torch>=2.0",
     "sqlalchemy>=2.0.0",
     "uvicorn>=0.28.0",
     "ruff>=0.1.0",
@@ -64,4 +65,11 @@ addopts = "--cov=src --cov-report=term-missing"
 [tool.coverage.report]
 exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:"]
 
+# CPU-only PyTorch on Linux: the server has no GPU, and the default build adds several GB of NVIDIA libraries
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
