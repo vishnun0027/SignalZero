@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from signalzero.core.agent.graph import analyze_signal_with_agent
+from signalzero.core.agent.graph import analyze_signal_with_agent, score_confidence_node
 from signalzero.core.agent.llm import LLMError, call_llm
 from signalzero.models.models import Paper, Signal
 from signalzero.services.database import Base, InMemoryNeo4j, InMemoryRedis
@@ -115,6 +115,16 @@ def test_llm_failure_saves_and_sends_nothing(mock_dispatch, db_session):
     assert signal.brief is None
     assert signal.status == "emerging"
     mock_dispatch.assert_not_called()
+
+@pytest.mark.parametrize(("brief", "expected"), [
+    ("Core Novelty: none, this is routine work.", 0.5),
+    ("A breakthrough and a paradigm shift.", 0.5),
+    ("An incremental change to a novel method.", 0.35),
+])
+def test_brief_wording_never_raises_confidence(brief, expected):
+    state = {"signal_id": 1, "signal_type": "hn_community", "trigger_details": {}, "retrieved_context": "",
+             "confidence": 0.5, "brief": brief, "validation_status": "", "attempts": 0}
+    assert score_confidence_node(state)["confidence"] == pytest.approx(expected)
 
 def completion(text, finish_reason="stop"):
     message = SimpleNamespace(content=text)
