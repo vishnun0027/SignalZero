@@ -16,6 +16,7 @@ class AgentSignalState(TypedDict):
     signal_type: str
     trigger_details: dict[str, Any]
     retrieved_context: str
+    initial_confidence: float  # detector score, never changed by the graph
     confidence: float
     brief: str
     validation_status: str
@@ -118,19 +119,16 @@ Please generate the briefing now."""
 def score_confidence_node(state: AgentSignalState) -> dict[str, Any]:
     """Calculates final signal confidence score based on analysis and initial metrics."""
     logger.info("LangGraph Agent [score_confidence] evaluating signal...")
-    initial_conf = state["confidence"]
+    initial_conf = state["initial_confidence"]
     brief = state["brief"]
 
-    # Adjustment: if the brief generated is very short or fallback was triggered, keep initial.
-    # Otherwise, check if LLM response indicates low novelty or high noise
+    # The brief can only lower confidence. Words like "novel" are no evidence for a signal:
+    # the prompt itself asks for a "Core Novelty" section, so they appear in nearly every brief.
     adjusted_conf = initial_conf
     lower_brief = brief.lower()
     if "incremental" in lower_brief or "marginal" in lower_brief or "minor" in lower_brief:
         adjusted_conf = max(0.1, initial_conf - 0.15)
         logger.info(f"Reducing confidence due to incremental/marginal keywords. New score: {adjusted_conf:.2f}")
-    elif "breakthrough" in lower_brief or "paradigm shift" in lower_brief or "novel" in lower_brief:
-        adjusted_conf = min(0.99, initial_conf + 0.1)
-        logger.info(f"Increasing confidence due to novelty markers. New score: {adjusted_conf:.2f}")
 
     return {"confidence": adjusted_conf}
 
@@ -200,12 +198,14 @@ def analyze_signal_with_agent(db: Session, signal_id: int) -> bool:
     logger.info(f"Starting LangGraph analysis for Signal ID {signal_id} ({signal.type})...")
 
     # Build initial state
+    detector_confidence = float(signal.confidence) if signal.confidence is not None else 0.0
     initial_state: AgentSignalState = {
         "signal_id": int(signal.id),
         "signal_type": str(signal.type),
         "trigger_details": json.loads(str(signal.trigger_details)),
         "retrieved_context": "",
-        "confidence": float(signal.confidence) if signal.confidence is not None else 0.0,
+        "initial_confidence": detector_confidence,
+        "confidence": detector_confidence,
         "brief": "",
         "validation_status": "",
         "attempts": 0

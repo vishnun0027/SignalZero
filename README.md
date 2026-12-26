@@ -1,50 +1,102 @@
 # SignalZero
 
-*Weak Signal Intelligence for Emerging Technologies*
+[![CI/CD Pipeline](https://github.com/vishnun0027/SignalZero/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/vishnun0027/SignalZero/actions/workflows/ci-cd.yml)
 
-## The Vision
+SignalZero looks for early signs of emerging AI/ML research. Each day it ingests new arXiv papers, runs four detectors over text, embeddings, citations and community activity, and writes a short brief for the strongest signals.
 
-SignalZero is built on a single, powerful premise: **to detect emerging technologies 3–6 months before they enter mainstream discourse.** 
+The goal is to surface ideas 3-6 months before mainstream coverage. That lead time is a target and has not been measured yet; see [Evaluation status](#evaluation-status).
 
-We are building a "scientific telescope" pointed at the frontier of human knowledge, designed to detect faint light from ideas that have not yet arrived. SignalZero monitors what has *not yet trended* — sparse, early-stage signals that historically precede major breakthroughs.
+## How it works
 
-## The Objective
+```mermaid
+flowchart LR
+    A[arXiv] --> I[Ingestion]
+    S[Semantic Scholar] --> I
+    I --> P[(Postgres: papers, embeddings, signals)]
+    I --> N[(Neo4j: citation graph)]
+    P --> D[Detectors]
+    N --> D
+    R[(Redis: term history, caches)] <--> D
+    H[HackerNews search] --> D
+    D --> G[LangGraph analysis]
+    G --> P
+    G --> O[Notifications]
+    P --> F[FastAPI]
+```
 
-Every organization that builds on emerging technology faces the same problem: by the time a breakthrough is visible on mainstream channels (news, tech blogs, social media), it is already 12–18 months old. The decision window — when early adopters gain a structural advantage — has already closed.
+| Detector | What it looks for | Method |
+| --- | --- | --- |
+| Cross-field | Papers cited from several distinct fields | Field spread against a per-field baseline, weighted by influential citations and citation intent |
+| Vocabulary drift | Technical terms whose usage accelerates | ADWIN drift detection on daily term frequency, with a z-score fallback |
+| Convergent discovery | Independent groups publishing similar work | Embedding similarity clusters with no shared author surnames |
+| Community | Recent papers gaining traction on HackerNews | Points and comments on posts that link to the paper |
 
-Current tools like search trends or news aggregators only measure what is already known. SignalZero aims to close this intelligence gap. By automatically monitoring scientific literature and technical communities, it algorithmically extracts early indicators of paradigm shifts and generates structured executive briefings. 
+The LangGraph step retrieves the source papers, generates a brief, lowers confidence when the brief calls the work incremental, and decides whether to publish. It rejects a signal that has no source context, so the LLM is never asked to write a brief from nothing.
 
-## How It Works: The "Weak Signal" Phenomenon
+The design of the cross-field detector is described in [Cross-field inflation hardening](docs/cross_field_inflation_hardening.md).
 
-A weak signal is an early, faint, and ambiguous indicator of a future development. SignalZero looks for three specific patterns that historically precede major technological breakthroughs:
+## Quick start
 
-1. **Cross-Field Anomaly:** When an idea originates in one specific field but is quickly adopted by researchers in entirely different domains. This indicates a general-purpose mechanism solving broad problems.
-2. **Vocabulary Emergence:** When a completely new technical term appears with near-zero frequency, then accelerates in usage over a short period.
-3. **Convergent Discovery:** When multiple independent research groups publish work on the exact same novel concept simultaneously, indicating the idea has reached its natural threshold of discovery.
+Run the tests, which mock all external services. Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
 
-## Why This Matters
+```bash
+git clone https://github.com/vishnun0027/SignalZero.git && cd SignalZero
+uv sync
+DATABASE_URL="sqlite:///./test.db" GROQ_API_KEY="dummy" uv run pytest tests/unit/
+```
 
-SignalZero is not a productivity tool or a chat interface. It is a scientific instrument designed to find the next big thing while it is still just a handful of papers and a new idea. The most important outcome is gaining a deep understanding of how scientific knowledge propagates, how ideas cross boundaries, and how breakthroughs look in their earliest, most fragile moments — before the world even has words for them.
+To run the full pipeline you need Postgres, Neo4j, Redis and an API key for Groq, NVIDIA or OpenAI:
 
----
+```bash
+cp .env.example .env   # fill in the credentials
+uv run python scripts/verify_connections.py
+uv run python scripts/main.py
+```
 
-## 🚀 Production Deployment
+Detector thresholds and the arXiv query are set in `.env`; every option is listed in [.env.example](.env.example).
 
-In production SignalZero runs as a Docker Compose stack ([compose.yaml](compose.yaml)) on an OCI ARM64 VM (`~/apps/signalzero`):
-- **`api`**: FastAPI, published on `127.0.0.1:8088` only. Every endpoint except `/api/health` needs an `X-API-Key` header matching `SIGNALZERO_API_KEY`; without that setting the API is locked.
-- **`scheduler`**: [supercronic](https://github.com/aptible/supercronic) running the jobs in [config/cron/crontab](config/cron/crontab) (UTC): the daily pipeline at 08:00 and the weekly digest on Friday at 17:00.
+## API
 
-Postgres (Supabase), Neo4j (AuraDB) and Redis (Upstash) are external and configured in `.env` on the server (never committed; see `.env.example`). The sentence-transformers model is cached on the `hf-cache` volume.
+All endpoints except `/api/health` need an `X-API-Key` header matching `SIGNALZERO_API_KEY`.
 
-### Automated CI/CD
-[.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml) runs lint and tests on every push and PR. On pushes to `main` it connects to the VM over SSH as `SSH_USER`, updates `~/apps/signalzero` and runs the deploy script. If the `DOTENV_FILE` secret is set, its contents replace the server's `.env`.
+| Method | Path |
+| --- | --- |
+| GET | `/api/health` |
+| GET | `/api/signals`, `/api/signals/{signal_id}` |
+| GET | `/api/graph/{arxiv_id}` |
+| GET | `/api/stats` |
+| POST | `/api/ingest`, `/api/detect`, `/api/digest` |
 
-### Deployment script
-[scripts/deploy.sh](scripts/deploy.sh) builds the image, recreates the stack and health-checks `http://127.0.0.1:8088/api/health`. Schema migrations run automatically when the API starts.
+## Evaluation status
+
+Detection quality has not been validated on historical data.
+
+`scripts/run_backtest.py` is a simulation that checks the detectors run end to end. It uses mocked citation, drift and HackerNews data, hand-made embeddings, and lead times written into the script. Its precision and recall output must not be read as real performance.
+
+A real evaluation needs to:
+
+1. Replay papers in date order, so detectors see only what existed at the time.
+2. Fix a list of breakthroughs and ordinary papers before running.
+3. Report precision at k, recall and median lead time against a simple citation-count baseline.
+
+## Limitations
+
+- The daily run ingests a small batch of papers, which limits vocabulary statistics.
+- Citation signals lag publication, so the cross-field detector is slower than the others.
+- Author independence is checked by surname, so common surnames can hide real convergence.
+- Confidence scores are heuristic and are not calibrated probabilities.
+
+## Deployment
+
+Production runs as a Docker Compose stack ([compose.yaml](compose.yaml)): `api` (FastAPI on `127.0.0.1:8088`) and `scheduler` ([supercronic](https://github.com/aptible/supercronic), jobs in [config/cron/crontab](config/cron/crontab)). The pipeline runs daily at 08:00 UTC and the digest on Friday at 17:00 UTC.
 
 ```bash
 ./scripts/deploy.sh
-docker compose ps
 docker compose logs -f api scheduler
-docker compose exec scheduler python scripts/main.py   # run the pipeline now
 ```
+
+[CI/CD](.github/workflows/ci-cd.yml) runs lint and tests on every pull request. A push to `main` that passes is deployed to the server over SSH.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), [CODING_STANDARDS.md](CODING_STANDARDS.md) and [SECURITY.md](SECURITY.md). Licensed under the terms in [LICENSE](LICENSE).
