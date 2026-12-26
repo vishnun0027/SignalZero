@@ -97,6 +97,21 @@ def test_hn_signal_is_analyzed_with_the_paper(mock_llm, db_session):
     assert "A transformer abstract." in prompt
     assert "Attention on HN" in prompt
 
+@patch("signalzero.services.notifications.dispatch_notifications")
+@pytest.mark.parametrize(("briefs", "expected"), [
+    (["An incremental change.", "Still incremental."], 0.45),
+    (["An incremental change.", "A useful method."], 0.6),
+])
+def test_reanalysis_scores_from_the_detector_confidence(mock_dispatch, db_session, briefs, expected):
+    add_paper(db_session)
+    signal = add_hn_signal(db_session)
+    signal.confidence = 0.6
+    db_session.commit()
+    with patch("signalzero.core.agent.graph.call_llm", side_effect=briefs) as mock_llm:
+        analyze_signal_with_agent(db_session, signal.id)
+    assert mock_llm.call_count == 2
+    assert signal.confidence == pytest.approx(expected)
+
 @patch("signalzero.core.agent.graph.call_llm")
 def test_missing_context_never_reaches_the_llm(mock_llm, db_session):
     signal = add_hn_signal(db_session)  # no paper stored
@@ -123,7 +138,7 @@ def test_llm_failure_saves_and_sends_nothing(mock_dispatch, db_session):
 ])
 def test_brief_wording_never_raises_confidence(brief, expected):
     state = {"signal_id": 1, "signal_type": "hn_community", "trigger_details": {}, "retrieved_context": "",
-             "confidence": 0.5, "brief": brief, "validation_status": "", "attempts": 0}
+             "initial_confidence": 0.5, "confidence": 0.5, "brief": brief, "validation_status": "", "attempts": 0}
     assert score_confidence_node(state)["confidence"] == pytest.approx(expected)
 
 def completion(text, finish_reason="stop"):
