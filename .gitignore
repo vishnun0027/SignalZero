@@ -17,3 +17,7 @@ jwt_secret.txt
 
 # Temporary & Swap files
 *.swp
+
+# Test coverage data
+.coverage
+.coverage.*
