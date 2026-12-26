@@ -1,69 +1,66 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/signalzero"]
+
+[tool.uv]
+package = true
+
+
 [project]
 name = "signalzero"
-version = "0.1.0"
-description = "Weak Signal Intelligence for Emerging AI/ML Technologies"
+version = "2.0.0"
+description = "Personal, self-hosted weak-signal detector for emerging technologies: watches arXiv, Semantic Scholar and HackerNews, writes briefs with an LLM, and alerts Slack or Discord."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "arxiv>=2.1.0",
+    "croniter>=6.0.0",
+    "cryptography>=44.0.0",
     "fastapi>=0.110.0",
-    "groq>=0.5.0",
-    "langchain-community>=0.0.30",
-    "langchain-core>=0.1.30",
-    "langgraph>=0.0.30",
-    "neo4j>=5.18.0",
+    "httpx>=0.28.1",
+    "loguru>=0.7.3",
     "numpy>=1.26.0",
-    "openai>=1.14.0",
-    "psycopg2-binary>=2.9.9",
+    "psycopg[binary,pool]>=3.2.0",
     "pydantic>=2.6.0",
     "pydantic-settings>=2.2.0",
-    "pytest>=8.0.0",
-    "redis>=5.0.0",
-    "requests>=2.31.0",
-    "river>=0.21.0",
+    "python-dotenv>=1.0.0",
+    "rich>=13.7.0",
     "sentence-transformers>=5.5.1",
     "torch>=2.0",
-    "sqlalchemy>=2.0.0",
+    "typer>=0.12.0",
+    "tzdata>=2024.1",
     "uvicorn>=0.28.0",
-    "ruff>=0.1.0",
+    # Only for `signalzero import-legacy` (one-time upgrade from 1.x). Remove after the upgrade.
+    "neo4j>=5.18.0",
+    "redis>=5.0.0",
 ]
 
-[build-system]
-requires = ["setuptools>=61.0.0"]
-build-backend = "setuptools.build_meta"
-
-[tool.setuptools]
-packages = ["signalzero"]
-package-dir = {"" = "src"}
+[project.scripts]
+signalzero = "signalzero.cli:app"
 
 [dependency-groups]
 dev = [
-    "mypy>=2.1.0",
-    "pytest-cov>=7.1.0",
+    "pytest>=8.0.0",
+    "pytest-mock>=3.12.0",
 ]
 
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]
+testpaths = ["tests"]
+
 [tool.ruff]
-line-length = 100
+line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM"]
-ignore = ["E501"]   # Line length handled by formatter
+select = ["E", "F", "W", "PLR0915"]
+ignore = ["E501"]
 
-[tool.ruff.lint.isort]
-known-first-party = ["signalzero"]
-
-[tool.mypy]
-python_version = "3.12"
-strict = true
-ignore_missing_imports = true
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "--cov=src --cov-report=term-missing"
-
-[tool.coverage.report]
-exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:"]
+[tool.ruff.lint.pylint]
+max-statements = 60
 
 # CPU-only PyTorch on Linux: the server has no GPU, and the default build adds several GB of NVIDIA libraries
 [[tool.uv.index]]

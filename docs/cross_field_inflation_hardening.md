@@ -1,6 +1,10 @@
 # Cross-Field Citation Inflation Hardening — Developer Reference
 ### Version 2.0 | June 2026 | Author: Vishnu N
 
+> **SignalZero 2 note (December 2026).** The four strategies and the confidence formula below are unchanged in version 2 (`src/signalzero/detectors/cross_field.py`). What moved: the citation graph is now the `signalzero.works` and `signalzero.citations` tables in Postgres instead of Neo4j, the Cypher query is a SQL `GROUP BY`, and baselines are recomputed after every ingest by `detectors/baseline.py`. Citations are fetched from Semantic Scholar's citations endpoint (the only one that returns `isInfluential` and `contexts`), and older papers are re-checked every run so citations that arrive later are counted. The sections on Neo4j, `config.py`, migrations and tests describe version 1; see [architecture](architecture.md) for version 2. The `CROSS_FIELD_*_WEIGHT`, `CROSS_FIELD_ZSCORE_THRESHOLD` and `CROSS_FIELD_BASELINE_WINDOW_DAYS` settings listed below were never read by the code and are gone.
+>
+> Known limitation, unchanged from version 1: the origin field is the paper's arXiv category (for example `cs.LG`), while citing fields are Semantic Scholar fields of study (for example `Biology`). Strategy 1's core-AI check compares arXiv categories, so it does not discount citations from "Computer Science". The baselines are per arXiv category, so the Z-score still compares like with like.
+
 ---
 
 ## Background & Motivation

@@ -1,12 +1,10 @@
 # syntax=docker/dockerfile:1
-# Multi-arch (linux/arm64 + linux/amd64). Built natively on the OCI A1 (ARM) VM.
+# One image for both processes: `signalzero serve` (web app) and `signalzero worker` (jobs).
+# Multi-arch (linux/arm64 + linux/amd64).
 
 FROM ghcr.io/astral-sh/uv:0.11 AS uv
 
 FROM python:3.12-slim-bookworm
-
-ARG TARGETARCH
-ARG SUPERCRONIC_VERSION=v0.2.52
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -16,14 +14,11 @@ ENV PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \
     PYTHONPATH=/app/src \
     HF_HOME=/home/app/.cache/huggingface \
+    SIGNALZERO_ENV_FILE=/nonexistent \
+    WORKER_HEARTBEAT_FILE=/tmp/signalzero-worker.heartbeat \
     TZ=UTC
 
 COPY --from=uv /uv /usr/local/bin/uv
-
-# supercronic: cron for containers (runs the scheduled pipeline jobs)
-ADD --chmod=755 \
-    https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-${TARGETARCH} \
-    /usr/local/bin/supercronic
 
 WORKDIR /app
 
@@ -34,11 +29,10 @@ RUN uv sync --frozen --no-dev --no-install-project
 # Then the project itself
 COPY README.md ./
 COPY src ./src
-COPY scripts ./scripts
-COPY config/cron ./config/cron
+COPY migrations ./migrations
 RUN uv sync --frozen --no-dev
 
-# Non-root user; HF model cache lives on a named volume
+# Non-root user; the embedding model cache lives on a named volume
 RUN useradd --create-home --uid 10001 app \
     && mkdir -p /home/app/.cache/huggingface \
     && chown -R app:app /home/app
@@ -47,6 +41,6 @@ USER app
 EXPOSE 8088
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/api/health', timeout=4)" || exit 1
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/health', timeout=4)" || exit 1
 
-CMD ["uvicorn", "signalzero.services.api.main:app", "--host", "0.0.0.0", "--port", "8088"]
+CMD ["signalzero", "serve", "--host", "0.0.0.0", "--port", "8088"]

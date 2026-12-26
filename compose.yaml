@@ -1,13 +1,12 @@
-# SignalZero — production stack
+# SignalZero: single-user, self-hosted stack
 #
-#   api        FastAPI, published on 127.0.0.1:8088 only
-#   scheduler  supercronic running the pipeline jobs (config/cron/crontab); no ports
+#   db      Postgres 17 + pgvector; the only stateful service; no published ports
+#   app     web UI and API on 127.0.0.1:8088 (put Cloudflare Tunnel or a reverse proxy in front)
+#   worker  scheduler and job runner
 #
-# Redis stays external (Upstash, REDIS_URL in .env): it holds the vocab-drift
-# frequency history, which has no TTL and must survive redeploys/server moves.
-#
-#   ./scripts/deploy.sh            build, start, health-check
-#   docker compose logs -f api
+#   ./scripts/deploy.sh       build, start, health-check
+#   ./scripts/backup.sh       dump the database to ./backups
+#   docker compose logs -f worker
 
 name: signalzero
 
@@ -19,29 +18,55 @@ x-app: &app
   env_file:
     - path: .env
       required: true
-    - path: ../healthchecks.env   # HC_PING_KEY for failure alerts, shared by all apps
+    - path: ../healthchecks.env   # optional shared HC_PING_KEY
       required: false
+  environment:
+    # The password is passed separately; Postgres clients read PGPASSWORD.
+    DATABASE_URL: postgresql://signalzero@db:5432/signalzero
+    PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
   volumes:
     - hf-cache:/home/app/.cache/huggingface
+  depends_on:
+    db:
+      condition: service_healthy
 
 services:
-  api:
+  db:
+    image: pgvector/pgvector:pg17
+    container_name: signalzero-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: signalzero
+      POSTGRES_USER: signalzero
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U signalzero -d signalzero"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    shm_size: 128mb
+    # No `ports:`; reachable only on the compose network.
+
+  app:
     <<: *app
-    container_name: signalzero-api
+    container_name: signalzero-app
     ports:
       - "127.0.0.1:8088:8088"
 
-  scheduler:
+  worker:
     <<: *app
-    container_name: signalzero-scheduler
-    command: ["supercronic", "-passthrough-logs", "-prometheus-listen-address", "127.0.0.1:9746", "/app/config/cron/crontab"]
+    container_name: signalzero-worker
+    command: ["signalzero", "worker"]
     stop_grace_period: 120s
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9746/health', timeout=4)"]
+      test: ["CMD", "signalzero", "worker-health"]
       interval: 60s
-      timeout: 5s
-      start_period: 20s
+      timeout: 10s
+      start_period: 60s
       retries: 3
 
 volumes:
+  pg-data:
   hf-cache:
