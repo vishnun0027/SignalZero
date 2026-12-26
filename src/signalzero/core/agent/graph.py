@@ -121,16 +121,13 @@ def score_confidence_node(state: AgentSignalState) -> dict[str, Any]:
     initial_conf = state["confidence"]
     brief = state["brief"]
 
-    # Adjustment: if the brief generated is very short or fallback was triggered, keep initial.
-    # Otherwise, check if LLM response indicates low novelty or high noise
+    # The brief can only lower confidence. Words like "novel" are no evidence for a signal:
+    # the prompt itself asks for a "Core Novelty" section, so they appear in nearly every brief.
     adjusted_conf = initial_conf
     lower_brief = brief.lower()
     if "incremental" in lower_brief or "marginal" in lower_brief or "minor" in lower_brief:
         adjusted_conf = max(0.1, initial_conf - 0.15)
         logger.info(f"Reducing confidence due to incremental/marginal keywords. New score: {adjusted_conf:.2f}")
-    elif "breakthrough" in lower_brief or "paradigm shift" in lower_brief or "novel" in lower_brief:
-        adjusted_conf = min(0.99, initial_conf + 0.1)
-        logger.info(f"Increasing confidence due to novelty markers. New score: {adjusted_conf:.2f}")
 
     return {"confidence": adjusted_conf}
 
