@@ -5,6 +5,9 @@ build/
 dist/
 wheels/
 *.egg-info
+.pytest_cache/
+.ruff_cache/
+.coverage
 
 # Virtual environments
 .venv
@@ -13,7 +16,16 @@ wheels/
 .env
 .env.local
 jwt_secret.txt
+*.pem
+*.key
+secrets/
+
+# Database backups and local data
+backups/
+*.dump
 *.db
+tests/.heartbeat-test
 
 # Temporary & Swap files
 *.swp
+.DS_Store
