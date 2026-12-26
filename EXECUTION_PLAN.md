@@ -1,6 +1,6 @@
 # SignalZero: Architecture Review and Execution Plan
 
-Status: implemented on branch `self-hosted-v2`, not yet committed or deployed. Date: 2026-12-26.
+Status: implemented and deployed to production (PR #4, merged 2026-12-26). Date: 2026-12-26.
 Scope: rebuild SignalZero the way TechPulse 2 was rebuilt: one package, one bundled Postgres with pgvector, settings in a web UI, an in-process scheduler, a small LLM client, and a one-time import of 1.x data.
 
 ### Implementation status
@@ -10,9 +10,9 @@ Scope: rebuild SignalZero the way TechPulse 2 was rebuilt: one package, one bund
 | Review | Done | Sections 1 and 2 of this document |
 | Backend | Done | `src/signalzero/`; no SQLAlchemy, LangGraph, LangChain, River, Neo4j or Redis use at runtime (the `neo4j` and `redis` packages are imported only by `legacy_import.py`) |
 | UI | Done | `src/signalzero/web/static/`, adapted from TechPulse: Dashboard, Signals, Papers, Runs, Settings. Parsed with QuickJS; served and exercised through the API with a live server. Not yet clicked through in a browser. |
-| Tests | Done | 130 tests (63 unit, 67 integration against Postgres 16 with pgvector 0.6.2); `ruff` clean |
+| Tests | Done | 130 tests (63 unit, 67 integration); `ruff` clean. They pass locally against Postgres 16 with pgvector 0.6.2 and in CI against the pgvector/pgvector:pg17 service container. |
 | Live check | Partly done | Against a local Postgres: `signalzero migrate`, `serve`, `worker`, sign-in, `/api/status`, worker heartbeat, a job queued through the API and run by the worker. A live ingest read 3 papers from arXiv and embedded them; Semantic Scholar answered HTTP 429 to every request from this machine (shared public limit, no key), so live citation fetching is unverified. |
-| Deployment | Not done | Dockerfile, compose, `deploy.sh`, backup and restore scripts and CI are written but have not been built or run: there is no Docker on the machine this was written on. |
+| Deployment | Done and running in production | The CD run after the merge built the image on the VM for the first time, generated `POSTGRES_PASSWORD` and `SECRET_KEY`, copied the Supabase URL to `LEGACY_DATABASE_URL`, removed the `signalzero-api` and `signalzero-scheduler` containers, and started `db`, `app` and `worker`; both passed their health checks. The legacy import succeeded on the first try: 1,344 papers (all with embeddings), 59 signals and 231,999 vocabulary history points from Redis. It imported 0 citations and 0 cross-field baselines, because the 1.x Neo4j database contains no `CITES` relationships at all (Neo4j reported that the relationship type does not exist). `ADMIN_PASSWORD` is not set yet, so the UI refuses sign-in. |
 
 User-facing documentation: [README](README.md), [architecture](docs/architecture.md), [configuration](docs/configuration.md), [operations](docs/operations.md).
 
@@ -37,7 +37,7 @@ Every finding below was confirmed by reading the 1.x code (`git show bf99d3d:<pa
 | 1 | The vocabulary detector used River's ADWIN on at most 30 daily values. Tested with a flat series followed by a jump, a steady rise, and a backtest spike: ADWIN reported no drift in any of them. | `core/detectors/vocab_drift.py` | The vocabulary detector never produced a signal. | A z-score test against the previous days plus a growth check (`detectors/vocab_drift.py`), with unit tests for short series. River and pandas are no longer dependencies. |
 | 2 | The agent raised confidence by 0.1 whenever the brief contained "novel". Its own prompt asks for a section headed "Core Novelty". When confidence stayed under 0.55, the graph looped back and ran the identical prompt again. | `core/agent/graph.py:102,131,150` | Almost every analysed signal got +0.1, so the status was driven by a heading, not by the model's judgement. | The model returns JSON with an explicit assessment (breakthrough, notable, incremental) that sets the adjustment; no retry loop (`pipeline/analyse.py`). |
 | 3 | Updating an existing paper read `citation_count` and `reference_count`, but Semantic Scholar returns `citationCount` and `referenceCount`. | `services/ingestion.py:293` | Citation counts were never updated after the first ingest. | Correct keys; covered by `test_ingest_stores_papers_embeddings_and_citations`. |
-| 4 | Citations were requested once, on the day a paper was ingested, when it has almost none. The paper endpoint was also asked for `citations.isInfluential` and `citations.contexts`, which Semantic Scholar documents only on its `/citations` endpoint, so the request probably failed and fell back to an empty result. The second part could not be confirmed live (HTTP 429). | `services/ingestion.py:104` | The citation graph, and so the cross-field detector, had little or no data. | Separate `/citations` request; papers checked within 7 days are skipped; up to `citation_refresh_per_run` older papers are re-checked each run (`pipeline/ingest.py`). |
+| 4 | Citations were requested once, on the day a paper was ingested, when it has almost none. The paper endpoint was also asked for `citations.isInfluential` and `citations.contexts`, which Semantic Scholar documents only on its `/citations` endpoint, so the request failed and fell back to an empty result. Confirmed during the production import: the 1.x Neo4j database has no `CITES` relationships at all. | `services/ingestion.py:104` | The citation graph was empty, so the cross-field detector never had data and never produced a signal. | Separate `/citations` request; papers checked within 7 days are skipped; up to `citation_refresh_per_run` older papers are re-checked each run (`pipeline/ingest.py`). |
 | 5 | `POST /api/detect` passed the request's database session to a background task, which runs after the session is closed. | `services/api/main.py:268-270` | Manual detection from the API failed or used a closed session. | API triggers queue a job for the worker and answer 202. |
 | 6 | `/api/stats` counted three signal types and left out `hn_community`. | `services/api/main.py:241` | HackerNews signals were missing from the counts. | All four types; `test_stats_counts_every_detector`. |
 | 7 | Alerts and the agent read `citing_fields`; the detector stored `all_citing_fields`. | `services/notifications.py:44,215,303`, `core/agent/graph.py:47` | The "Citing Fields" line of every cross-field alert, and of the LLM context, was empty. | Reads `all_citing_fields`; `test_alert_shows_citing_fields`. |
@@ -89,8 +89,9 @@ Acceptance: `/health` 200, worker healthy, the import summary shows non-zero pap
 
 | Item | Mitigation |
 |---|---|
-| The image and compose stack have not been built yet. | The files are TechPulse's, which build and run on the same VM, with names and port changed. Build once on the server before merging if possible. |
-| Supabase direct hosts are IPv6-only; Docker has no IPv6. | 1.x already reached Supabase from Docker, so its URL should work. If not, the import prints the Session pooler fix. |
+| `ADMIN_PASSWORD` is not set in production. | Add it to `~/apps/signalzero/.env` on the server and run `docker compose up -d`, or add it to the `DOTENV_FILE` secret and redeploy; `deploy.sh` keeps it either way. |
+| The generated `POSTGRES_PASSWORD` and `SECRET_KEY` exist only in the server's `.env`. | Keep a copy of that file off the server; without them the database does not open and saved secrets cannot be decrypted. |
+| The citation graph starts empty. | The 1.x graph had nothing to import. Each run fetches citations for new papers and re-checks up to `citation_refresh_per_run` older ones, so it fills over the following days. Cross-field signals will appear only after that. |
 | Semantic Scholar rate limits. | Request a key; the ingest stage stops after three consecutive failures instead of waiting through every paper. |
 | Mixed taxonomies in the cross-field detector. | Documented above; a deliberate follow-up. |
 | The UI has not been checked in a browser. | It reuses TechPulse's tested helpers and settings forms; the new Signals and Papers pages call endpoints covered by the API tests. |
